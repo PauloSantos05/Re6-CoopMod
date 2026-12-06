@@ -1,0 +1,147 @@
+#include <windows.h>
+#include <wincrypt.h>
+#include <string.h>
+
+/* Only the Steam executable for which the field layouts were measured. */
+static int supported(void) {
+    static const BYTE expected[32]={0x72,0xb5,0x2d,0x06,0xa1,0xc8,0x78,0xa6,0xd6,0x67,0x01,0xb1,0x92,0xa4,0x75,0x57,0xbd,0x84,0x4a,0x04,0x73,0xd6,0xf3,0xca,0xfb,0x0c,0x73,0x61,0x44,0x23,0x5f,0x74};
+    char path[MAX_PATH]; BYTE block[4096],digest[32]; DWORD count,size=32;
+    HCRYPTPROV provider=0; HCRYPTHASH hash=0; int ok=0;
+    if(!GetModuleFileNameA(NULL,path,sizeof(path))) return 0;
+    HANDLE file=CreateFileA(path,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,NULL,OPEN_EXISTING,0,NULL);
+    if(file==INVALID_HANDLE_VALUE)return 0;
+    if(!CryptAcquireContextA(&provider,NULL,NULL,24,CRYPT_VERIFYCONTEXT)||!CryptCreateHash(provider,0x800c,0,0,&hash))goto done;
+    for(;;){if(!ReadFile(file,block,sizeof(block),&count,NULL))goto done;if(!count)break;if(!CryptHashData(hash,block,count,0))goto done;}
+    ok=CryptGetHashParam(hash,HP_HASHVAL,digest,&size,0)&&size==32&&!memcmp(expected,digest,32);
+done:
+    if(hash)CryptDestroyHash(hash);
+    if(provider)CryptReleaseContext(provider,0);
+    CloseHandle(file);return ok;
+}
+static DWORD field(DWORD object,DWORD offset){
+    DWORD value=0;SIZE_T count;
+    if(!object || !ReadProcessMemory(GetCurrentProcess(),(void*)(object+offset),&value,4,&count)||count!=4)return 0xffffffff;
+    return value;
+}
+static int set(DWORD object,DWORD offset,DWORD value){
+    SIZE_T count;return WriteProcessMemory(GetCurrentProcess(),(void*)(object+offset),&value,4,&count)&&count==4;
+}
+typedef struct { DWORD packet; WORD buttons; BYTE lt,rt; SHORT axes[4]; } PadState;
+typedef DWORD (WINAPI *ReadPad)(DWORD,PadState*);
+typedef struct {DWORD slot,entity,actor;} Partner;
+static int identify(DWORD table,DWORD slot, Partner *out){
+    if(slot>=8)return 0;
+    DWORD e=field(table,0x24+slot*4),a=field(e,0x4e50);
+    if(!e||e==0xffffffff||!a||a==0xffffffff||field(a,0x40)!=e)return 0;
+    out->slot=slot;out->entity=e;out->actor=a;return 1;
+}
+static int samePartner(DWORD table,Partner p){
+    Partner now;return identify(table,p.slot,&now)&&now.entity==p.entity&&now.actor==p.actor;
+}
+static int transfer(DWORD game,Partner from,Partner to,DWORD channel){
+    if(field(from.actor,0xce8)!=1||field(from.actor,0xcec)!=channel||
+       field(to.actor,0xce8)!=2||field(to.actor,0xcec)!=255)return 0;
+    /* Stop the old reader before enabling the new one. Undo partial transfers. */
+    if(!set(from.actor,0xce8,2))return 0;
+    if(set(from.actor,0xcec,255)){
+        if(set(to.actor,0xcec,channel)){
+            if(set(to.actor,0xce8,1)){
+                if(set(game,0x874,to.slot))return 1;
+                set(to.actor,0xce8,2);
+            }
+            set(to.actor,0xcec,255);
+        }
+        set(from.actor,0xcec,channel);
+    }
+    set(from.actor,0xce8,1);return 0;
+}static DWORD WINAPI monitor(void *unused){
+    DWORD base=(DWORD)GetModuleHandle(NULL),savedEntity=0,savedActor=0;
+    int held=0,cycleHeld=0,cycling=0;
+    Partner home={0},current={0}; DWORD channel=0;
+    HMODULE xi=LoadLibraryA("xinput1_3.dll");
+    ReadPad getPad=xi?(ReadPad)GetProcAddress(xi,"XInputGetState"):NULL;
+    if(!supported())return 0;
+    for(;;Sleep(30)){
+        DWORD pid=0,game=field(base,0x13c5454),table=field(base,0x13c6468);
+        DWORD slot=field(game,0x874),first=field(game,0x870);
+        DWORD entity=slot<8?field(table,0x24+4*slot):0,actor=field(entity,0x4e50);
+        int down=(GetAsyncKeyState(VK_F10)&0x8000)!=0;
+        GetWindowThreadProcessId(GetForegroundWindow(),&pid);
+        int press=down&&!held&&pid==GetCurrentProcessId();held=down;
+        int valid=entity&&entity!=0xffffffff&&actor&&actor!=0xffffffff&&field(actor,0x40)==entity;
+        int coop=valid&&field(game,0x86c)==1&&first<8&&first!=slot&&field(actor,0xce8)==1;
+        /* Match P2's logical input device to the actual XInput device. */
+        DWORD logical=cycling?channel:field(actor,0xcec);
+        DWORD manager=field(base,0x14648e8);
+        DWORD device=logical<16?manager+0x3c+logical*0x2d8:0;
+        /* XInput indices are not RE6 logical device indices. With a single
+           connected gamepad, use its actual XInput slot (Steam Input included).
+           With several, require a valid match for the P2 device. */
+        DWORD preferred=field(device,0x10), connected=0, pressed=0;
+        if(getPad && coop){
+            for(DWORD i=0;i<4;i++){
+                PadState state;
+                if(getPad(i,&state)==ERROR_SUCCESS){
+                    connected|=1u<<i;
+                    if((state.buttons&0x00c0)==0x00c0)pressed|=1u<<i;
+                }
+            }
+        }
+        DWORD selected=connected;
+        if(connected&(connected-1))
+            selected=(device && (field(device,4)>>24)==4 && preferred<4)?connected&(1u<<preferred):0;
+        int chord=(selected&pressed)!=0;
+        int cycleDown=chord||((GetAsyncKeyState(VK_F11)&0x8000)!=0);
+        int next=cycleDown&&!cycleHeld&&pid==GetCurrentProcessId();cycleHeld=cycleDown;
+        if(cycling && (!coop||slot!=current.slot||!samePartner(table,current)||!samePartner(table,home))){
+            if(samePartner(table,current)&&field(current.actor,0xcec)==channel){
+                set(current.actor,0xce8,2);set(current.actor,0xcec,255);
+            }
+            if(samePartner(table,home)&&field(home.actor,0xce8)==2&&field(home.actor,0xcec)==255){
+                set(home.actor,0xcec,channel);set(home.actor,0xce8,1);
+                if(slot==current.slot&&field(game,0x86c)==1)set(game,0x874,home.slot);
+            }
+            cycling=0;continue;
+        }
+        if(cycling&&press){
+            if(!transfer(game,current,home,channel))continue;
+            cycling=0;entity=home.entity;actor=home.actor;slot=home.slot;
+        }
+        if(next&&coop&&!press){
+            if(!cycling){if(!identify(table,slot,&home))continue;current=home;channel=logical;}
+            if(channel>=16)continue;
+            Partner target=home;
+            for(DWORD n=cycling?current.slot+1:0;n<8;n++){
+                Partner candidate;
+                if(n==first||n==home.slot||!identify(table,n,&candidate))continue;
+                DWORD cam=field(candidate.entity,0x3324);
+                if(cam&&cam!=0xffffffff&&field(candidate.entity,0x4e90)==1&&field(candidate.actor,0x474)==1&&
+                   field(candidate.actor,0xce8)==2&&field(candidate.actor,0xcec)==255){target=candidate;break;}
+            }
+            if(target.slot!=current.slot&&transfer(game,current,target,channel)){
+                current=target;cycling=current.slot!=home.slot;Beep(620,50);
+            }
+            continue;
+        }
+        if(cycling)continue;
+        if(savedEntity){
+            int same=valid&&entity==savedEntity&&actor==savedActor;
+            if(!same||!coop||press){
+                if(same){if(field(actor,0x474)==1)set(actor,0x474,0);if(field(entity,0x4e90)==1)set(entity,0x4e90,0);}
+                savedEntity=savedActor=0;if(press)Beep(420,90);
+            }
+        }else if(press){
+            DWORD ai=field(actor,0x470);
+            if(coop&&ai&&ai!=0xffffffff&&field(entity,0x4e90)==0&&field(actor,0x474)==0&&set(entity,0x4e90,1)){
+                if(set(actor,0x474,1)){savedEntity=entity;savedActor=actor;Beep(850,90);}
+                else set(entity,0x4e90,0);
+            }
+        }
+    }
+}
+BOOL WINAPI DllMain(HINSTANCE module,DWORD reason,LPVOID reserved){
+    if(reason==DLL_PROCESS_ATTACH){DisableThreadLibraryCalls(module);HANDLE thread=CreateThread(NULL,0,monitor,NULL,0,NULL);if(thread)CloseHandle(thread);}
+    return TRUE;
+}
+
+
