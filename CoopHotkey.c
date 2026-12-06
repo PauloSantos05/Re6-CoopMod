@@ -56,7 +56,7 @@ static int transfer(DWORD game,Partner from,Partner to,DWORD channel){
     set(from.actor,0xce8,1);return 0;
 }static DWORD WINAPI monitor(void *unused){
     DWORD base=(DWORD)GetModuleHandle(NULL),savedEntity=0,savedActor=0;
-    int held=0,cycleHeld=0,cycling=0;
+    int held=0,cycleHeld=0,modeHeld=0,cycling=0;
     Partner home={0},current={0}; DWORD channel=0;
     HMODULE xi=LoadLibraryA("xinput1_3.dll");
     ReadPad getPad=xi?(ReadPad)GetProcAddress(xi,"XInputGetState"):NULL;
@@ -77,20 +77,20 @@ static int transfer(DWORD game,Partner from,Partner to,DWORD channel){
         /* XInput indices are not RE6 logical device indices. With a single
            connected gamepad, use its actual XInput slot (Steam Input included).
            With several, require a valid match for the P2 device. */
-        DWORD preferred=field(device,0x10), connected=0, pressed=0;
+        DWORD preferred=field(device,0x10), connected=0, pressed=0, modePressed=0;
         if(getPad && coop){
             for(DWORD i=0;i<4;i++){
                 PadState state;
                 if(getPad(i,&state)==ERROR_SUCCESS){
                     connected|=1u<<i;
-                    if((state.buttons&0x00c0)==0x00c0)pressed|=1u<<i;
+                    if((state.buttons&0x00c0)==0x00c0)pressed|=1u<<i; if((state.buttons&0x10c0)==0x1040)modePressed|=1u<<i;
                 }
             }
         }
         DWORD selected=connected;
         if(connected&(connected-1))
             selected=(device && (field(device,4)>>24)==4 && preferred<4)?connected&(1u<<preferred):0;
-        int chord=(selected&pressed)!=0;
+        int modeDown=(selected&modePressed)!=0; press|=modeDown&&!modeHeld&&pid==GetCurrentProcessId();modeHeld=modeDown; int chord=(selected&pressed)!=0;
         int cycleDown=chord||((GetAsyncKeyState(VK_F11)&0x8000)!=0);
         int next=cycleDown&&!cycleHeld&&pid==GetCurrentProcessId();cycleHeld=cycleDown;
         if(cycling && (!coop||slot!=current.slot||!samePartner(table,current)||!samePartner(table,home))){
@@ -143,5 +143,6 @@ BOOL WINAPI DllMain(HINSTANCE module,DWORD reason,LPVOID reserved){
     if(reason==DLL_PROCESS_ATTACH){DisableThreadLibraryCalls(module);HANDLE thread=CreateThread(NULL,0,monitor,NULL,0,NULL);if(thread)CloseHandle(thread);}
     return TRUE;
 }
+
 
 

@@ -23,3 +23,4 @@ Com o RE6 fechado, copie RE6.CoopHotkey.asi para a pasta scripts da instalação
 F11 foi confirmado na fase com quatro personagens. A correção de detecção do controle foi compilada e instalada. O teste físico de L3 + R3 nessa versão ainda está pendente.
 
 Para remover os atalhos, feche o jogo e remova RE6.CoopHotkey.asi da pasta scripts. O código-fonte está em CoopHotkey.c.
+`nL3 + X (botão X do controle PS4, equivalente a A no XInput) alterna o modo de parceiro IA, assim como F10. Esse atalho ainda precisa de teste físico no jogo.
