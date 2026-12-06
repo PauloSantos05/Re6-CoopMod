@@ -23,4 +23,10 @@ Com o RE6 fechado, copie RE6.CoopHotkey.asi para a pasta scripts da instalação
 F11 foi confirmado na fase com quatro personagens. A correção de detecção do controle foi compilada e instalada. O teste físico de L3 + R3 nessa versão ainda está pendente.
 
 Para remover os atalhos, feche o jogo e remova RE6.CoopHotkey.asi da pasta scripts. O código-fonte está em CoopHotkey.c.
-`nL3 + X (botão X do controle PS4, equivalente a A no XInput) alterna o modo de parceiro IA, assim como F10. Esse atalho ainda precisa de teste físico no jogo.
+
+L3 + X (botão X do controle PS4, equivalente a A no XInput) alterna o modo de parceiro IA, assim como F10. Esse atalho ainda precisa de teste físico no jogo.
+
+## Arquivos e dependências
+
+RE6.CoopHotkey.asi é o módulo atual, acompanhado de CoopHotkey.c. Ele usa bibliotecas do Windows e xinput1_3.dll para os atalhos do controle. Precisa de um loader ASI compatível já instalado, como o usado nesta instalação. Os pilotos anteriores de movimento e combate, suas DLLs, fontes e dependência MinHook estão em versoes-anteriores para referência. Eles não são necessários para o módulo atual e têm outro fluxo de inicialização.
+
