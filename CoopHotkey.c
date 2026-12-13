@@ -72,7 +72,10 @@ static void tick(DWORD base,int player,PlayerState *state,PlayerState *other,Rea
         GetWindowThreadProcessId(GetForegroundWindow(),&pid);
         int press=down&&!held&&pid==GetCurrentProcessId();held=down;
         int valid=entity&&entity!=0xffffffff&&actor&&actor!=0xffffffff&&field(actor,0x40)==entity;
-        int coop=valid&&field(game,0x86c)==1&&first<8&&first!=slot&&field(actor,0xce8)==1;
+        DWORD screen=field(game,0x86c);
+        int solo=player==0 && screen==0 && first==0xffffffff;
+        int split=screen==1 && first<8 && first!=slot;
+        int playable=valid && (solo||split) && field(actor,0xce8)==1;
         /* Match P2's logical input device to the actual XInput device. */
         DWORD logical=cycling?channel:field(actor,0xcec);
         DWORD manager=field(base,0x14648e8);
@@ -81,7 +84,7 @@ static void tick(DWORD base,int player,PlayerState *state,PlayerState *other,Rea
            connected gamepad, use its actual XInput slot (Steam Input included).
            With several, require a valid match for the P2 device. */
         DWORD preferred=field(device,0x10), connected=0, pressed=0, modePressed=0;
-        if(getPad && coop){
+        if(getPad && playable){
             for(DWORD i=0;i<4;i++){
                 PadState state;
                 if(getPad(i,&state)==ERROR_SUCCESS){
@@ -92,17 +95,17 @@ static void tick(DWORD base,int player,PlayerState *state,PlayerState *other,Rea
         }
         /* One physical pad belongs to P2 in keyboard/mouse + pad play.
            With two pads use XInput player order. */
-        DWORD selected=(connected&(connected-1)) ? (connected&(1u<<player)) : (player==1?connected:0);
+        DWORD selected=(connected&(connected-1)) ? (connected&(1u<<player)) : ((solo||player==1)?connected:0);
         int modeDown=(selected&modePressed)!=0; press|=modeDown&&!modeHeld&&pid==GetCurrentProcessId();modeHeld=modeDown; int chord=(selected&pressed)!=0;
         int cycleDown=chord||((GetAsyncKeyState(player==0?VK_F7:VK_F11)&0x8000)!=0);
         int next=cycleDown&&!cycleHeld&&pid==GetCurrentProcessId();cycleHeld=cycleDown;
-        if(cycling && (!coop||slot!=current.slot||!samePartner(table,current)||!samePartner(table,home))){
+        if(cycling && (!playable||slot!=current.slot||!samePartner(table,current)||!samePartner(table,home))){
             if(samePartner(table,current)&&field(current.actor,0xcec)==channel){
                 set(current.actor,0xce8,2);set(current.actor,0xcec,255);
             }
             if(samePartner(table,home)&&field(home.actor,0xce8)==2&&field(home.actor,0xcec)==255){
                 set(home.actor,0xcec,channel);set(home.actor,0xce8,1);
-                if(slot==current.slot&&field(game,0x86c)==1)set(game,viewport,home.slot);
+                if(slot==current.slot&&(split||solo))set(game,viewport,home.slot);
             }
             cycling=0;goto finished;
         }
@@ -110,7 +113,7 @@ static void tick(DWORD base,int player,PlayerState *state,PlayerState *other,Rea
             if(!transfer(game,viewport,current,home,channel))goto finished;
             cycling=0;entity=home.entity;actor=home.actor;slot=home.slot;
         }
-        if(next&&coop&&!press){
+        if(next&&playable&&!press){
             if(!cycling){if(!identify(table,slot,&home))goto finished;current=home;channel=logical;}
             if(channel>=16)goto finished;
             Partner target=home;
@@ -129,13 +132,13 @@ static void tick(DWORD base,int player,PlayerState *state,PlayerState *other,Rea
         if(cycling)goto finished;
         if(savedEntity){
             int same=valid&&entity==savedEntity&&actor==savedActor;
-            if(!same||!coop||press){
+            if(!same||!playable||press){
                 if(same){if(field(actor,0x474)==1)set(actor,0x474,0);if(field(entity,0x4e90)==1)set(entity,0x4e90,0);}
                 savedEntity=savedActor=0;if(press)Beep(420,90);
             }
         }else if(press){
             DWORD ai=field(actor,0x470);
-            if(coop&&ai&&ai!=0xffffffff&&field(entity,0x4e90)==0&&field(actor,0x474)==0&&set(entity,0x4e90,1)){
+            if(playable&&ai&&ai!=0xffffffff&&field(entity,0x4e90)==0&&field(actor,0x474)==0&&set(entity,0x4e90,1)){
                 if(set(actor,0x474,1)){savedEntity=entity;savedActor=actor;Beep(850,90);}
                 else set(entity,0x4e90,0);
             }
@@ -161,6 +164,7 @@ BOOL WINAPI DllMain(HINSTANCE module,DWORD reason,LPVOID reserved){
     if(reason==DLL_PROCESS_ATTACH){DisableThreadLibraryCalls(module);HANDLE thread=CreateThread(NULL,0,monitor,NULL,0,NULL);if(thread)CloseHandle(thread);}
     return TRUE;
 }
+
 
 
 
