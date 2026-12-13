@@ -32,4 +32,4 @@ RE6.CoopHotkey.asi é o módulo atual, acompanhado de CoopHotkey.c. Ele usa bibl
 
 P1 usa F6 para o modo IA e F7 para alternar parceiros com a câmera superior. Com dois controles nos slots XInput 0 e 1, cada jogador usa L3 + X (PS4) e L3 + R3 no próprio controle. Com um controle, ele pertence ao P2 e o P1 usa o teclado. Implementação do P1 compilada, teste na campanha pendente.
 Em single player, F6 alterna o modo IA do protagonista e F7 alterna entre ele e os parceiros elegíveis com a câmera principal. Um único controle XInput pertence ao P1 nessa modalidade. Validação física em campanha solo pendente.
-L3 + círculo (B no XInput) solicita o modo de jogador normal com comandos da IA para o personagem selecionado. Repita para restaurar o modo anterior. A autonomia da IA e as propriedades dessa combinação ainda precisam de validação em campanha.
+L3 + círculo (B no XInput) entrega o personagem selecionado à IA usando os estados do parceiro. Repita o atalho para restaurar o controle. F6 (P1) ou F10 (P2) também permitem sair dessa delegação. O movimento autônomo do protagonista e a preservação das propriedades de jogador normal ainda precisam de validação em campanha.

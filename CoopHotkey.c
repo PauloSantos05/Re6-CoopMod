@@ -113,7 +113,7 @@ static void tick(DWORD base,int player,PlayerState *state,PlayerState *other,Rea
                !(cycling && samePartner(table,home) && field(home.actor,0xce8)==1) &&
                !reverse && !press && !next)goto finished;
             if(live){
-                if(field(delegated.entity,0x4e90)==0)set(delegated.entity,0x4e90,state->originalEntityMode);
+                if(field(delegated.entity,0x4e90)==1)set(delegated.entity,0x4e90,state->originalEntityMode);
                 if(field(delegated.actor,0x474)==1)set(delegated.actor,0x474,state->originalActorMode);
                 if(field(delegated.actor,0xcec)==255)set(delegated.actor,0xcec,state->originalChannel);
                 if(field(delegated.actor,0xce8)==2)set(delegated.actor,0xce8,1);
@@ -126,10 +126,10 @@ static void tick(DWORD base,int player,PlayerState *state,PlayerState *other,Rea
             DWORD ai=field(actor,0x470);
             DWORD em=field(entity,0x4e90),am=field(actor,0x474),ch=field(actor,0xcec);
             if(!ai || ai==0xffffffff || em>1 || am>1 || ch>=16)goto finished;
-            if(set(actor,0xce8,2)){
+            if(set(entity,0x4e90,1)){
                 if(set(actor,0xcec,255)){
                     if(set(actor,0x474,1)){
-                        if(set(entity,0x4e90,0)){
+                        if(set(actor,0xce8,2)){
                             state->delegated=(Partner){slot,entity,actor};
                             state->originalEntityMode=em;state->originalActorMode=am;
                             state->originalChannel=ch;Beep(720,90);goto finished;
@@ -138,7 +138,7 @@ static void tick(DWORD base,int player,PlayerState *state,PlayerState *other,Rea
                     }
                     set(actor,0xcec,ch);
                 }
-                set(actor,0xce8,1);
+                set(entity,0x4e90,em);
             }
             goto finished;
         }
