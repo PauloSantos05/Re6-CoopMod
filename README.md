@@ -30,3 +30,4 @@ L3 + X (botão X do controle PS4, equivalente a A no XInput) alterna o modo de p
 
 RE6.CoopHotkey.asi é o módulo atual, acompanhado de CoopHotkey.c. Ele usa bibliotecas do Windows e xinput1_3.dll para os atalhos do controle. Precisa de um loader ASI compatível já instalado, como o usado nesta instalação. Os pilotos anteriores de movimento e combate, suas DLLs, fontes e dependência MinHook estão em versoes-anteriores para referência. Eles não são necessários para o módulo atual e têm outro fluxo de inicialização.
 
+P1 usa F6 para o modo IA e F7 para alternar parceiros com a câmera superior. Com dois controles nos slots XInput 0 e 1, cada jogador usa L3 + X (PS4) e L3 + R3 no próprio controle. Com um controle, ele pertence ao P2 e o P1 usa o teclado. Implementação do P1 compilada, teste na campanha pendente.

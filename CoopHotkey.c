@@ -38,7 +38,7 @@ static int identify(DWORD table,DWORD slot, Partner *out){
 static int samePartner(DWORD table,Partner p){
     Partner now;return identify(table,p.slot,&now)&&now.entity==p.entity&&now.actor==p.actor;
 }
-static int transfer(DWORD game,Partner from,Partner to,DWORD channel){
+static int transfer(DWORD game,DWORD viewport,Partner from,Partner to,DWORD channel){
     if(field(from.actor,0xce8)!=1||field(from.actor,0xcec)!=channel||
        field(to.actor,0xce8)!=2||field(to.actor,0xcec)!=255)return 0;
     /* Stop the old reader before enabling the new one. Undo partial transfers. */
@@ -46,7 +46,7 @@ static int transfer(DWORD game,Partner from,Partner to,DWORD channel){
     if(set(from.actor,0xcec,255)){
         if(set(to.actor,0xcec,channel)){
             if(set(to.actor,0xce8,1)){
-                if(set(game,0x874,to.slot))return 1;
+                if(set(game,viewport,to.slot))return 1;
                 set(to.actor,0xce8,2);
             }
             set(to.actor,0xcec,255);
@@ -54,18 +54,21 @@ static int transfer(DWORD game,Partner from,Partner to,DWORD channel){
         set(from.actor,0xcec,channel);
     }
     set(from.actor,0xce8,1);return 0;
-}static DWORD WINAPI monitor(void *unused){
-    DWORD base=(DWORD)GetModuleHandle(NULL),savedEntity=0,savedActor=0;
-    int held=0,cycleHeld=0,modeHeld=0,cycling=0;
-    Partner home={0},current={0}; DWORD channel=0;
-    HMODULE xi=LoadLibraryA("xinput1_3.dll");
-    ReadPad getPad=xi?(ReadPad)GetProcAddress(xi,"XInputGetState"):NULL;
-    if(!supported())return 0;
-    for(;;Sleep(30)){
+}
+typedef struct {
+    DWORD savedEntity,savedActor,channel;
+    int held,cycleHeld,modeHeld,cycling;
+    Partner home,current;
+} PlayerState;
+static void tick(DWORD base,int player,PlayerState *state,PlayerState *other,ReadPad getPad){
+    DWORD viewport=player==0?0x870:0x874,otherViewport=player==0?0x874:0x870;
+    DWORD savedEntity=state->savedEntity,savedActor=state->savedActor,channel=state->channel;
+    int held=state->held,cycleHeld=state->cycleHeld,modeHeld=state->modeHeld,cycling=state->cycling;
+    Partner home=state->home,current=state->current;
         DWORD pid=0,game=field(base,0x13c5454),table=field(base,0x13c6468);
-        DWORD slot=field(game,0x874),first=field(game,0x870);
+        DWORD slot=field(game,viewport),first=field(game,otherViewport);
         DWORD entity=slot<8?field(table,0x24+4*slot):0,actor=field(entity,0x4e50);
-        int down=(GetAsyncKeyState(VK_F10)&0x8000)!=0;
+        int down=(GetAsyncKeyState(player==0?VK_F6:VK_F10)&0x8000)!=0;
         GetWindowThreadProcessId(GetForegroundWindow(),&pid);
         int press=down&&!held&&pid==GetCurrentProcessId();held=down;
         int valid=entity&&entity!=0xffffffff&&actor&&actor!=0xffffffff&&field(actor,0x40)==entity;
@@ -87,11 +90,11 @@ static int transfer(DWORD game,Partner from,Partner to,DWORD channel){
                 }
             }
         }
-        DWORD selected=connected;
-        if(connected&(connected-1))
-            selected=(device && (field(device,4)>>24)==4 && preferred<4)?connected&(1u<<preferred):0;
+        /* One physical pad belongs to P2 in keyboard/mouse + pad play.
+           With two pads use XInput player order. */
+        DWORD selected=(connected&(connected-1)) ? (connected&(1u<<player)) : (player==1?connected:0);
         int modeDown=(selected&modePressed)!=0; press|=modeDown&&!modeHeld&&pid==GetCurrentProcessId();modeHeld=modeDown; int chord=(selected&pressed)!=0;
-        int cycleDown=chord||((GetAsyncKeyState(VK_F11)&0x8000)!=0);
+        int cycleDown=chord||((GetAsyncKeyState(player==0?VK_F7:VK_F11)&0x8000)!=0);
         int next=cycleDown&&!cycleHeld&&pid==GetCurrentProcessId();cycleHeld=cycleDown;
         if(cycling && (!coop||slot!=current.slot||!samePartner(table,current)||!samePartner(table,home))){
             if(samePartner(table,current)&&field(current.actor,0xcec)==channel){
@@ -99,31 +102,31 @@ static int transfer(DWORD game,Partner from,Partner to,DWORD channel){
             }
             if(samePartner(table,home)&&field(home.actor,0xce8)==2&&field(home.actor,0xcec)==255){
                 set(home.actor,0xcec,channel);set(home.actor,0xce8,1);
-                if(slot==current.slot&&field(game,0x86c)==1)set(game,0x874,home.slot);
+                if(slot==current.slot&&field(game,0x86c)==1)set(game,viewport,home.slot);
             }
-            cycling=0;continue;
+            cycling=0;goto finished;
         }
         if(cycling&&press){
-            if(!transfer(game,current,home,channel))continue;
+            if(!transfer(game,viewport,current,home,channel))goto finished;
             cycling=0;entity=home.entity;actor=home.actor;slot=home.slot;
         }
         if(next&&coop&&!press){
-            if(!cycling){if(!identify(table,slot,&home))continue;current=home;channel=logical;}
-            if(channel>=16)continue;
+            if(!cycling){if(!identify(table,slot,&home))goto finished;current=home;channel=logical;}
+            if(channel>=16)goto finished;
             Partner target=home;
             for(DWORD n=cycling?current.slot+1:0;n<8;n++){
                 Partner candidate;
-                if(n==first||n==home.slot||!identify(table,n,&candidate))continue;
+                if((other->cycling&&n==other->home.slot)||n==first||n==home.slot||!identify(table,n,&candidate))continue;
                 DWORD cam=field(candidate.entity,0x3324);
                 if(cam&&cam!=0xffffffff&&field(candidate.entity,0x4e90)==1&&field(candidate.actor,0x474)==1&&
                    field(candidate.actor,0xce8)==2&&field(candidate.actor,0xcec)==255){target=candidate;break;}
             }
-            if(target.slot!=current.slot&&transfer(game,current,target,channel)){
+            if(target.slot!=current.slot&&transfer(game,viewport,current,target,channel)){
                 current=target;cycling=current.slot!=home.slot;Beep(620,50);
             }
-            continue;
+            goto finished;
         }
-        if(cycling)continue;
+        if(cycling)goto finished;
         if(savedEntity){
             int same=valid&&entity==savedEntity&&actor==savedActor;
             if(!same||!coop||press){
@@ -137,12 +140,28 @@ static int transfer(DWORD game,Partner from,Partner to,DWORD channel){
                 else set(entity,0x4e90,0);
             }
         }
+
+finished:
+    state->savedEntity=savedEntity;state->savedActor=savedActor;state->channel=channel;
+    state->held=held;state->cycleHeld=cycleHeld;state->modeHeld=modeHeld;state->cycling=cycling;
+    state->home=home;state->current=current;
+}
+static DWORD WINAPI monitor(void *unused){
+    PlayerState players[2]={0};
+    DWORD base=(DWORD)GetModuleHandle(NULL);
+    if(!supported())return 0;
+    HMODULE xi=LoadLibraryA("xinput1_3.dll");
+    ReadPad getPad=xi?(ReadPad)GetProcAddress(xi,"XInputGetState"):NULL;
+    for(;;Sleep(30)){
+        tick(base,0,&players[0],&players[1],getPad);
+        tick(base,1,&players[1],&players[0],getPad);
     }
 }
 BOOL WINAPI DllMain(HINSTANCE module,DWORD reason,LPVOID reserved){
     if(reason==DLL_PROCESS_ATTACH){DisableThreadLibraryCalls(module);HANDLE thread=CreateThread(NULL,0,monitor,NULL,0,NULL);if(thread)CloseHandle(thread);}
     return TRUE;
 }
+
 
 
 
