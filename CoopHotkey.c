@@ -99,15 +99,30 @@ static void tick(DWORD base,int player,PlayerState *state,PlayerState *other,Rea
         int modeDown=(selected&modePressed)!=0; press|=modeDown&&!modeHeld&&pid==GetCurrentProcessId();modeHeld=modeDown; int chord=(selected&pressed)!=0;
         int cycleDown=chord||((GetAsyncKeyState(player==0?VK_F7:VK_F11)&0x8000)!=0);
         int next=cycleDown&&!cycleHeld&&pid==GetCurrentProcessId();cycleHeld=cycleDown;
-        if(cycling && (!playable||slot!=current.slot||!samePartner(table,current)||!samePartner(table,home))){
-            if(samePartner(table,current)&&field(current.actor,0xcec)==channel){
-                set(current.actor,0xce8,2);set(current.actor,0xcec,255);
+        if(cycling){
+            int homeLive=samePartner(table,home);
+            int targetLive=samePartner(table,current);
+            int homeRestored=homeLive && field(home.actor,0xce8)==1 &&
+                             field(home.actor,0xcec)==channel;
+            int targetOwns=targetLive && field(current.actor,0xce8)==1 &&
+                           field(current.actor,0xcec)==channel;
+            if(homeRestored || !targetOwns || !homeLive || !playable || slot!=current.slot){
+                if(targetOwns){
+                    set(current.actor,0xce8,2);set(current.actor,0xcec,255);
+                }
+                if(homeLive && field(home.actor,0xce8)==2 && field(home.actor,0xcec)==255){
+                    set(home.actor,0xcec,channel);set(home.actor,0xce8,1);
+                }
+                /* A rescue can restore the original input before restoring its camera.
+                   Keep the pending route across temporary scripted screen modes. */
+                if(homeLive && slot==current.slot && first!=home.slot){
+                    if(!(split||solo))goto finished;
+                    if(field(home.actor,0xce8)!=1 || field(home.actor,0xcec)!=channel)
+                        goto finished;
+                    if(!set(game,viewport,home.slot))goto finished;
+                }
+                cycling=0;goto finished;
             }
-            if(samePartner(table,home)&&field(home.actor,0xce8)==2&&field(home.actor,0xcec)==255){
-                set(home.actor,0xcec,channel);set(home.actor,0xce8,1);
-                if(slot==current.slot&&(split||solo))set(game,viewport,home.slot);
-            }
-            cycling=0;goto finished;
         }
         if(cycling&&press){
             if(!transfer(game,viewport,current,home,channel))goto finished;
@@ -164,6 +179,7 @@ BOOL WINAPI DllMain(HINSTANCE module,DWORD reason,LPVOID reserved){
     if(reason==DLL_PROCESS_ATTACH){DisableThreadLibraryCalls(module);HANDLE thread=CreateThread(NULL,0,monitor,NULL,0,NULL);if(thread)CloseHandle(thread);}
     return TRUE;
 }
+
 
 
 
