@@ -58,7 +58,9 @@ static int transfer(DWORD game,DWORD viewport,Partner from,Partner to,DWORD chan
 typedef struct {
     DWORD savedEntity,savedActor,channel;
     int held,cycleHeld,modeHeld,cycling;
-    Partner home,current;
+    Partner home,current,delegated;
+    DWORD originalEntityMode,originalActorMode,originalChannel;
+    int reverseHeld;
 } PlayerState;
 static void tick(DWORD base,int player,PlayerState *state,PlayerState *other,ReadPad getPad){
     DWORD viewport=player==0?0x870:0x874,otherViewport=player==0?0x874:0x870;
@@ -83,12 +85,13 @@ static void tick(DWORD base,int player,PlayerState *state,PlayerState *other,Rea
         /* XInput indices are not RE6 logical device indices. With a single
            connected gamepad, use its actual XInput slot (Steam Input included).
            With several, require a valid match for the P2 device. */
-        DWORD preferred=field(device,0x10), connected=0, pressed=0, modePressed=0;
-        if(getPad && playable){
+        DWORD preferred=field(device,0x10), connected=0, pressed=0, modePressed=0, reversePressed=0;
+        if(getPad && (playable || state->delegated.entity)){
             for(DWORD i=0;i<4;i++){
                 PadState state;
                 if(getPad(i,&state)==ERROR_SUCCESS){
                     connected|=1u<<i;
+                    if((state.buttons&0x30c0)==0x2040)reversePressed|=1u<<i;
                     if((state.buttons&0x00c0)==0x00c0)pressed|=1u<<i; if((state.buttons&0x10c0)==0x1040)modePressed|=1u<<i;
                 }
             }
@@ -99,6 +102,46 @@ static void tick(DWORD base,int player,PlayerState *state,PlayerState *other,Rea
         int modeDown=(selected&modePressed)!=0; press|=modeDown&&!modeHeld&&pid==GetCurrentProcessId();modeHeld=modeDown; int chord=(selected&pressed)!=0;
         int cycleDown=chord||((GetAsyncKeyState(player==0?VK_F7:VK_F11)&0x8000)!=0);
         int next=cycleDown&&!cycleHeld&&pid==GetCurrentProcessId();cycleHeld=cycleDown;
+        int reverseDown=(selected&reversePressed)!=0;
+        int reverse=reverseDown&&!state->reverseHeld&&pid==GetCurrentProcessId();
+        state->reverseHeld=reverseDown;
+        Partner delegated=state->delegated;
+        if(delegated.entity){
+            int live=samePartner(table,delegated);
+            if(live && slot==delegated.slot && (solo||split) &&
+               field(actor,0xce8)==2 && field(actor,0xcec)==255 &&
+               !(cycling && samePartner(table,home) && field(home.actor,0xce8)==1) &&
+               !reverse && !press && !next)goto finished;
+            if(live){
+                if(field(delegated.entity,0x4e90)==0)set(delegated.entity,0x4e90,state->originalEntityMode);
+                if(field(delegated.actor,0x474)==1)set(delegated.actor,0x474,state->originalActorMode);
+                if(field(delegated.actor,0xcec)==255)set(delegated.actor,0xcec,state->originalChannel);
+                if(field(delegated.actor,0xce8)==2)set(delegated.actor,0xce8,1);
+            }
+            state->delegated.entity=0;
+            if(reverse){Beep(420,90);goto finished;}
+            goto finished;
+        }
+        if(reverse && playable && slot!=first){
+            DWORD ai=field(actor,0x470);
+            DWORD em=field(entity,0x4e90),am=field(actor,0x474),ch=field(actor,0xcec);
+            if(!ai || ai==0xffffffff || em>1 || am>1 || ch>=16)goto finished;
+            if(set(actor,0xce8,2)){
+                if(set(actor,0xcec,255)){
+                    if(set(actor,0x474,1)){
+                        if(set(entity,0x4e90,0)){
+                            state->delegated=(Partner){slot,entity,actor};
+                            state->originalEntityMode=em;state->originalActorMode=am;
+                            state->originalChannel=ch;Beep(720,90);goto finished;
+                        }
+                        set(actor,0x474,am);
+                    }
+                    set(actor,0xcec,ch);
+                }
+                set(actor,0xce8,1);
+            }
+            goto finished;
+        }
         if(cycling){
             int homeLive=samePartner(table,home);
             int targetLive=samePartner(table,current);
@@ -179,6 +222,7 @@ BOOL WINAPI DllMain(HINSTANCE module,DWORD reason,LPVOID reserved){
     if(reason==DLL_PROCESS_ATTACH){DisableThreadLibraryCalls(module);HANDLE thread=CreateThread(NULL,0,monitor,NULL,0,NULL);if(thread)CloseHandle(thread);}
     return TRUE;
 }
+
 
 
 
